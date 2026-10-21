@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import type { Env } from './types';
 import authRoutes from './routes/auth';
+import publicRoutes from './routes/public';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -24,7 +25,7 @@ app.get('/', (c) => {
 // ─── Rutas de Autenticación ──────────────────────────────────────────────────
 
 app.route('/api/auth', authRoutes);
-
+app.route('/api', publicRoutes);
 // ─── 404 Catch-all ───────────────────────────────────────────────────────────
 
 app.notFound((c) => {

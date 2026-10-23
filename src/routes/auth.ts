@@ -126,6 +126,7 @@ auth.post('/register/b2b', async (c) => {
     b_model: business_model,
     cty_id: city_id,
     l_address: local_address,
+    l_url: body.logo_url ?? null,
   });
 
   if (rpcError) {

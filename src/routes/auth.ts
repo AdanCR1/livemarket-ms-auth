@@ -16,14 +16,13 @@ function validateB2BPayload(body: unknown): { valid: true; data: RegisterB2BPayl
 
   if (!b || typeof b !== 'object') return { valid: false, error: 'El cuerpo de la petición es inválido.' };
 
-  const { email, password, store_name, business_model, city_id, local_address } = b;
+  const { email, password, store_name, business_model, city_id, local_address, logo_url } = b;
 
   if (typeof email !== 'string' || !isValidEmail(email)) return { valid: false, error: 'Email inválido.' };
   if (typeof password !== 'string' || password.length < 6) return { valid: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
   if (typeof store_name !== 'string' || store_name.trim().length === 0) return { valid: false, error: 'El nombre de la tienda es requerido.' };
   if (typeof business_model !== 'string' || business_model.trim().length === 0) return { valid: false, error: 'El modelo de negocio es requerido.' };
 
-  // Validar city_id como número entero positivo (SMALLINT en BD)
   if (typeof city_id !== 'number' || !Number.isInteger(city_id) || city_id < 1) {
     return { valid: false, error: 'city_id debe ser un número entero positivo.' };
   }
@@ -37,6 +36,7 @@ function validateB2BPayload(body: unknown): { valid: true; data: RegisterB2BPayl
       business_model: business_model.trim(),
       city_id,
       local_address: typeof local_address === 'string' && local_address.trim().length > 0 ? local_address.trim() : undefined,
+      logo_url: typeof logo_url === 'string' && logo_url.trim().length > 0 ? logo_url.trim() : undefined,
     },
   };
 }
@@ -99,7 +99,7 @@ auth.post('/register/b2b', async (c) => {
     return c.json({ success: false, error: validation.error }, 400);
   }
 
-  const { email, password, store_name, business_model, city_id, local_address } = validation.data;
+  const { email, password, store_name, business_model, city_id, local_address, logo_url } = validation.data;
   const supabase = createSupabaseAdmin(c.env);
 
   // 1. Crear usuario en Supabase Auth
@@ -119,20 +119,18 @@ auth.post('/register/b2b', async (c) => {
 
   const userId = userData.user.id;
 
-  // 2. Ejecutar la transacción de negocio vía RPC (dentro de POST /register/b2b)
+  // 2. Ejecutar la transacción de negocio vía RPC
   const { error: rpcError } = await supabase.rpc('register_b2b_transaction', {
     user_id: userId,
     s_name: store_name,
     b_model: business_model,
     cty_id: city_id,
-    l_address: local_address,
-    l_url: body.logo_url ?? null,
+    l_address: local_address ?? null,
+    l_url: logo_url ?? null, // <- Pasar el valor validado
   });
 
   if (rpcError) {
-    // Rollback: eliminar el usuario creado para evitar datos huérfanos
     await supabase.auth.admin.deleteUser(userId);
-
     return c.json(
       { success: false, error: `Error en el registro B2B: ${rpcError.message}` },
       500,

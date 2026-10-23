@@ -13,8 +13,9 @@ export interface RegisterB2BPayload {
   password: string;
   store_name: string;
   business_model: string;
-  city_id: number;           // <- FK a la tabla cities
-  local_address?: string;    // opcional, puede ser null
+  city_id: number;
+  local_address?: string;
+  logo_url?: string; // <- Agregado
 }
 
 export interface RegisterB2CPayload {

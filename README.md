@@ -1,145 +1,216 @@
-# LiveMarket — Microservicio de Autenticación (MS-Auth)
+# LiveMarket — Microservicio de autenticación
 
-Microservicio de autenticación para la plataforma SaaS multi-inquilino **LiveMarket**. Construido con **Hono.js** sobre **Cloudflare Workers**, utilizando **Supabase** como backend de autenticación y base de datos.
+Microservicio de autenticación y datos públicos de LiveMarket, una plataforma SaaS multi-inquilino. Está construido con [Hono](https://hono.dev/) y se ejecuta en [Cloudflare Workers](https://workers.cloudflare.com/); utiliza [Supabase](https://supabase.com/) para autenticación y acceso a datos.
 
-## Características
+## Funcionalidades
 
-- Registro de comercios B2B con creación transaccional de tienda, modelo de negocio y plan.
-- Registro de consumidores B2C con perfil simplificado.
-- Login con autenticación por email/password y retorno de JWT + rol del usuario.
-- Rollback automático de usuario en caso de fallo en las transacciones RPC.
-- Validación estricta de payloads en cada endpoint.
-- CORS y logging habilitados por defecto.
+- Registro de comercios B2B y consumidores B2C.
+- Creación de usuarios en Supabase Auth y ejecución de transacciones de registro mediante funciones RPC.
+- Eliminación del usuario de Auth si falla la función RPC de registro.
+- Inicio de sesión con email y contraseña y emisión de un JWT propio con vigencia de 24 horas.
+- Consulta pública de tiendas, departamentos y ciudades.
+- Middleware global de CORS y registro de solicitudes.
+- Respuestas JSON con formato común de éxito (`success: true`) o error (`success: false`).
 
-## Estructura del Proyecto
+## Requisitos
 
-```
-livemarket-ms-auth/
-├── src/
-│   ├── index.ts              # Entry point — Hono app, middlewares y rutas
-│   ├── routes/
-│   │   └── auth.ts           # Controladores de /api/auth/*
-│   ├── types/
-│   │   └── index.ts          # Interfaces TypeScript (Env, Payloads, Responses)
-│   └── utils/
-│       └── supabase.ts       # Helpers para instanciar el cliente de Supabase
-├── wrangler.jsonc             # Configuración de Cloudflare Workers
-├── tsconfig.json              # Configuración de TypeScript
-├── package.json
-└── README.md
-```
+- Node.js y pnpm.
+- Un proyecto Supabase configurado con las tablas, relaciones y funciones RPC descritas en [Configuración de Supabase](#configuración-de-supabase).
+- Una cuenta de Cloudflare para desplegar el Worker.
 
-## Endpoints
+## Instalación y desarrollo local
 
-| Método | Ruta                       | Descripción                          |
-| ------ | -------------------------- | ------------------------------------ |
-| GET    | `/`                        | Health check del servicio            |
-| POST   | `/api/auth/register/b2b`   | Registro de comercio (B2B)           |
-| POST   | `/api/auth/register/b2c`   | Registro de consumidor (B2C)         |
-| POST   | `/api/auth/login`          | Inicio de sesión con email/password  |
-
-### POST `/api/auth/register/b2b`
-
-```json
-{
-  "email": "tecno@tienda.com",
-  "password": "miPassword123",
-  "store_name": "Mi tecno Tienda",
-  "business_model": "tecnologia",
-  "city_id": 5 
-}
-```
-
-### POST `/api/auth/register/b2c`
-
-```json
-{
-  "email": "cliente@email.com",
-  "password": "miPassword123",
-  "display_name": "Juan Pérez"
-}
-```
-
-### POST `/api/auth/login`
-
-```json
-{
-  "email": "usuario@email.com",
-  "password": "miPassword123"
-}
-```
-
-**Respuesta exitosa:**
-
-```json
-{
-  "success": true,
-  "data": {
-    "access_token": "eyJhbGciOiJIUzI1NiIs...",
-    "refresh_token": "v1.MTA...",
-    "expires_in": 3600,
-    "user_id": "uuid-del-usuario",
-    "email": "usuario@email.com",
-    "role": "b2b_owner"
-  }
-}
-```
-
-## Configuración del Entorno Local
-
-### 1. Variables de entorno (`.dev.vars`)
-
-Crea un archivo `.dev.vars` en la raíz del proyecto. Este archivo es leído automáticamente por `wrangler dev` y **no debe versionarse** (ya está en `.gitignore`).
-
-```env
-SUPABASE_URL=https://tu-proyecto.supabase.co
-SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
-SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
-```
-
-> ⚠️ Obtén estos valores desde el dashboard de tu proyecto en [Supabase](https://app.supabase.com/) → **Settings** → **API**.
-
-### 2. Funciones RPC en Supabase
-
-Este microservicio asume que existen las siguientes funciones RPC en tu base de datos Supabase:
-
-- `register_b2b_transaction(user_id UUID, s_name TEXT, b_model TEXT, p_type TEXT)` — Crea la tienda, perfil y asignaciones de plan dentro de una transacción.
-- `register_b2c_transaction(user_id UUID, d_name TEXT)` — Crea el perfil de consumidor dentro de una transacción.
-
-Además, debe existir una tabla `profiles` con al menos las columnas `id` (UUID, FK a `auth.users`) y `role` (TEXT), con RLS configurado para lectura pública.
-
-## Comandos
-
-### Instalar dependencias
+Instala las dependencias:
 
 ```bash
 pnpm install
 ```
 
-### Levantar el entorno de desarrollo
+Crea un archivo `.dev.vars` en la raíz del proyecto con las credenciales locales del Worker:
+
+```dotenv
+SUPABASE_URL=https://tu-proyecto.supabase.co
+SUPABASE_ANON_KEY=tu-anon-key
+SUPABASE_SERVICE_ROLE_KEY=tu-service-role-key
+JWT_SECRET=un-secreto-aleatorio-y-seguro
+```
+
+No agregues `.dev.vars` ni sus valores al control de versiones. Inicia el servidor local:
 
 ```bash
 pnpm dev
 ```
 
-El worker estará disponible en `http://localhost:8787`.
+Wrangler mostrará la dirección local, normalmente `http://localhost:8787`.
 
-### Desplegar a Cloudflare
+## Configuración de Supabase
+
+El servicio espera estas variables de entorno:
+
+| Variable | Uso |
+| --- | --- |
+| `SUPABASE_URL` | URL del proyecto Supabase. |
+| `SUPABASE_ANON_KEY` | Clave usada para el inicio de sesión y las consultas públicas. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Clave administrativa usada para crear y eliminar usuarios durante el registro. |
+| `JWT_SECRET` | Secreto usado para firmar los JWT propios del servicio. |
+
+La clave `SUPABASE_SERVICE_ROLE_KEY` tiene privilegios elevados y debe mantenerse secreta; configúrala solo como variable local o secreto del Worker. En Cloudflare, configura cada valor con `pnpm exec wrangler secret put NOMBRE_DE_VARIABLE` (por ejemplo, `pnpm exec wrangler secret put JWT_SECRET`).
+
+Además de Supabase Auth, el código utiliza:
+
+- Las tablas `profiles` (incluida la columna `role`) y `b2b_stores`.
+- Las tablas `cities` y `departments`, relacionadas para obtener ciudad y departamento de cada tienda.
+- La función RPC `register_b2b_transaction`, invocada con `user_id`, `s_name`, `b_model`, `cty_id`, `l_address` y `l_url`.
+- La función RPC `register_b2c_transaction`, invocada con `user_id` y `d_name`.
+
+Las funciones RPC deben crear los perfiles y datos de negocio correspondientes. Este servicio no incluye migraciones ni la definición SQL de esas tablas o funciones.
+
+## API
+
+Todas las respuestas se sirven en JSON. Las rutas de autenticación están bajo `/api/auth`; las rutas de consulta pública están bajo `/api`.
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` | `/` | Estado del servicio. |
+| `POST` | `/api/auth/register/b2b` | Registro de un comercio. |
+| `POST` | `/api/auth/register/b2c` | Registro de un consumidor. |
+| `POST` | `/api/auth/login` | Inicio de sesión y emisión de JWT. |
+| `GET` | `/api/stores` | Lista tiendas públicas; admite filtros. |
+| `GET` | `/api/stores/:id` | Obtiene una tienda por su ID de perfil. |
+| `GET` | `/api/departments` | Lista departamentos. |
+| `GET` | `/api/departments/:deptId/cities` | Lista las ciudades de un departamento. |
+
+### Estado del servicio
+
+`GET /` responde `200`:
+
+```json
+{
+  "service": "livemarket-ms-auth",
+  "status": "ok",
+  "timestamp": "2026-01-01T00:00:00.000Z"
+}
+```
+
+### Registro B2B
+
+`POST /api/auth/register/b2b`
+
+```json
+{
+  "email": "tienda@example.com",
+  "password": "miPassword123",
+  "store_name": "Mi tienda",
+  "business_model": "tecnologia",
+  "city_id": 5,
+  "local_address": "Calle 10 # 20-30",
+  "logo_url": "https://example.com/logo.png"
+}
+```
+
+`email`, `password`, `store_name`, `business_model` y `city_id` son obligatorios. El email debe tener un formato válido, la contraseña debe tener al menos 6 caracteres, los textos requeridos no pueden estar vacíos y `city_id` debe ser un entero positivo. `local_address` y `logo_url` son opcionales.
+
+Si el registro se completa, responde `201`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "user_id": "uuid-del-usuario",
+    "email": "tienda@example.com",
+    "message": "Registro B2B completado exitosamente."
+  }
+}
+```
+
+### Registro B2C
+
+`POST /api/auth/register/b2c`
+
+```json
+{
+  "email": "cliente@example.com",
+  "password": "miPassword123",
+  "display_name": "Juan Pérez"
+}
+```
+
+`email` y `password` son obligatorios, con las mismas reglas de formato y longitud indicadas para B2B. `display_name` es opcional. Si el registro se completa, responde `201` con `user_id`, `email` y `message` dentro de `data`.
+
+### Inicio de sesión
+
+`POST /api/auth/login`
+
+```json
+{
+  "email": "usuario@example.com",
+  "password": "miPassword123"
+}
+```
+
+Al autenticar las credenciales con Supabase, el servicio consulta el rol en `profiles` y, para usuarios B2B, el modelo de negocio en `b2b_stores`. Responde con un JWT propio en `access_token`; los tokens de sesión de Supabase no se devuelven.
+
+```json
+{
+  "success": true,
+  "data": {
+    "access_token": "jwt-personalizado",
+    "user_id": "uuid-del-usuario",
+    "email": "usuario@example.com",
+    "role": "B2B"
+  }
+}
+```
+
+El JWT vence en 24 horas. Incluye los claims `sub`, `store_id`, `role`, `iss`, `iat` y `exp`; para usuarios B2B también incluye `business_model` cuando se encuentra la tienda. El emisor (`iss`) es `ms1-auth`.
+
+### Tiendas públicas
+
+- `GET /api/stores` acepta los parámetros de consulta opcionales `niche` (filtra por `business_model`) y `city_id` (filtra por ciudad). Responde con `data` como una lista de tiendas; cada elemento incluye los datos de tienda y los nombres de ciudad y departamento.
+- `GET /api/stores/:id` busca una tienda por `profile_id`. Responde con `data` como un objeto de tienda con esos mismos campos enriquecidos.
+
+Los campos de tienda son `profile_id`, `store_name`, `business_model`, `city_id`, `local_address`, `logo_url`, `is_live`, `city_name`, `department_id` y `department_name`. Los datos de ciudad o departamento pueden ser `null`.
+
+Ejemplo de filtro:
+
+```text
+GET /api/stores?niche=tecnologia&city_id=5
+```
+
+### Departamentos y ciudades
+
+- `GET /api/departments` responde con `data` como una lista de `{ "id", "name" }`.
+- `GET /api/departments/:deptId/cities` requiere un `deptId` entero positivo y responde con `data` como una lista de `{ "id", "department_id", "name" }`.
+
+### Errores
+
+Las respuestas de error tienen la forma `{"success": false, "error": "..."}`. Los payloads inválidos responden `400`; las credenciales incorrectas, `401`; y los errores internos, de registro o de Supabase pueden responder `500`. El registro devuelve `409` si Supabase informa que el usuario ya existe; una tienda inexistente responde `404`.
+
+## Despliegue
+
+Una vez configurados los secretos en Cloudflare, despliega el Worker con:
 
 ```bash
 pnpm deploy
 ```
 
-> Asegúrate de configurar los secrets en Cloudflare antes del deploy:
->
-> ```bash
-> npx wrangler secret put SUPABASE_URL
-> npx wrangler secret put SUPABASE_ANON_KEY
-> npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
-> ```
+El comando ejecuta `wrangler deploy --minify`. La configuración del Worker, incluida la fecha de compatibilidad y su punto de entrada, está en [`wrangler.jsonc`](./wrangler.jsonc).
 
-## Tecnologías
+## Estructura del proyecto
 
-- [Hono.js](https://hono.dev/) — Framework ultraligero para edge runtimes
-- [Cloudflare Workers](https://workers.cloudflare.com/) — Plataforma serverless en el edge
-- [Supabase](https://supabase.com/) — Auth + PostgreSQL como servicio
+```text
+livemarket-ms-auth/
+├── src/
+│   ├── index.ts              # Aplicación Hono, middlewares y rutas principales
+│   ├── routes/
+│   │   ├── auth.ts           # Registro B2B/B2C e inicio de sesión
+│   │   └── public.ts         # Consultas públicas de tiendas y ubicaciones
+│   ├── types/
+│   │   └── index.ts          # Tipos de entorno, payloads y respuestas
+│   └── utils/
+│       └── supabase.ts       # Clientes Supabase público y administrativo
+├── wrangler.jsonc             # Configuración de Cloudflare Workers
+├── tsconfig.json              # Configuración de TypeScript
+├── package.json
+└── README.md
+```

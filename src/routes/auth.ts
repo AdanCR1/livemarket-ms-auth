@@ -222,7 +222,7 @@ auth.post('/login', async (c) => {
   const { email, password } = validation.data;
   const supabase = createSupabaseClient(c.env);
 
-  // 1. Autenticar usuario con Supabase
+  // 1. Autenticar usuario con Supabase Auth
   const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email,
     password,
@@ -237,10 +237,10 @@ auth.post('/login', async (c) => {
 
   const { user } = authData;
 
-  // 2. Consultar el perfil base
+  // 2. Consultar el perfil base (rol y nombre para la app móvil)
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
-    .select('role')
+    .select('role, display_name')
     .eq('id', user.id)
     .single();
 
@@ -248,10 +248,14 @@ auth.post('/login', async (c) => {
     return c.json({ success: false, error: 'No se pudo obtener el perfil del usuario.' }, 500);
   }
 
-  // 3. Si es B2B, obtener sus datos de tienda para enriquecer el token
-  let businessModel = undefined;
+  // 3. Resolver metadatos según el rol
+  let businessModel: string | undefined = undefined;
+  let storeId: string | undefined = undefined;
 
   if (profile.role === 'B2B') {
+    // Para B2B el store_id es su propio profile_id
+    storeId = user.id;
+
     const { data: storeData } = await supabase
       .from('b2b_stores')
       .select('business_model')
@@ -261,23 +265,37 @@ auth.post('/login', async (c) => {
     if (storeData) {
       businessModel = storeData.business_model;
     }
+  } else if (profile.role === 'DRIVER') {
+    // Para DRIVER se obtiene la tienda a la que pertenece vía store_drivers
+    const supabaseAdmin = createSupabaseAdminClient(c.env);
+    const { data: driverRelation } = await supabaseAdmin
+      .from('store_drivers')
+      .select('store_id')
+      .eq('driver_user_id', user.id)
+      .eq('is_active', true)
+      .single();
+
+    if (driverRelation) {
+      storeId = driverRelation.store_id;
+    }
   }
 
   // 4. Fabricar y firmar el JWT personalizado (Stateless Auth)
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     sub: user.id,
-    store_id: user.id, // En tu arquitectura, el user.id es el mismo profile_id de la tienda
+    name: profile.display_name ?? user.email,
+    store_id: storeId,
     role: profile.role,
     business_model: businessModel,
     iss: 'ms1-auth',
     iat: now,
-    exp: now + (60 * 60 * 24), // Expira en 24 horas
+    exp: now + (60 * 60 * 24), // Expira en 24 horas[cite: 7]
   };
 
   const customToken = await sign(payload, c.env.JWT_SECRET);
 
-  // 5. Retornar el token nuestro, ocultando el de Supabase
+  // 5. Retornar el token propio y los datos del usuario
   return c.json({
     success: true,
     data: {
@@ -285,6 +303,7 @@ auth.post('/login', async (c) => {
       user_id: user.id,
       email: user.email,
       role: profile.role,
+      full_name: profile.display_name ?? user.email,
     },
   });
 });

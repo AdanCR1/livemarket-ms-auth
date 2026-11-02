@@ -4,6 +4,7 @@ import { logger } from 'hono/logger';
 import type { Env } from './types';
 import authRoutes from './routes/auth';
 import publicRoutes from './routes/public';
+import driversRoutes from './routes/drivers';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -22,6 +23,7 @@ app.get('/', (c) => {
 
 // ─── Rutas ───────────────────────────────────────────────────────────────────
 app.route('/api/auth', authRoutes);
+app.route('/api/b2b/drivers', driversRoutes);
 app.route('/api', publicRoutes);
 
 // ─── 404 Catch-all ───────────────────────────────────────────────────────────

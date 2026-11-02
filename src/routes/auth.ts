@@ -270,7 +270,7 @@ auth.post('/login', async (c) => {
     }
   } else if (profile.role === 'DRIVER') {
     // Para DRIVER se obtiene la tienda a la que pertenece vía store_drivers
-    const supabaseAdmin = createSupabaseAdminClient(c.env);
+    const supabaseAdmin = createSupabaseAdmin(c.env);
     const { data: driverRelation } = await supabaseAdmin
       .from('store_drivers')
       .select('store_id')

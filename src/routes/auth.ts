@@ -237,16 +237,19 @@ auth.post('/login', async (c) => {
 
   const { user } = authData;
 
-  // 2. Consultar el perfil base (rol y nombre para la app móvil)
+  // 2. Consultar el perfil base
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
-    .select('role, display_name')
+    .select('*')
     .eq('id', user.id)
     .single();
 
   if (profileError || !profile) {
     return c.json({ success: false, error: 'No se pudo obtener el perfil del usuario.' }, 500);
   }
+
+  // Extraer nombre con fallback a metadata de auth o email
+  const displayName = profile.display_name || profile.full_name || user.user_metadata?.full_name || user.email;
 
   // 3. Resolver metadatos según el rol
   let businessModel: string | undefined = undefined;
@@ -284,7 +287,7 @@ auth.post('/login', async (c) => {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     sub: user.id,
-    name: profile.display_name ?? user.email,
+    name: displayName,
     store_id: storeId,
     role: profile.role,
     business_model: businessModel,

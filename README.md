@@ -67,7 +67,7 @@ Las funciones RPC deben crear los perfiles y datos de negocio correspondientes. 
 
 ## API
 
-Todas las respuestas se sirven en JSON. Las rutas de autenticación están bajo `/api/auth`; las rutas de consulta pública están bajo `/api`.
+Todas las respuestas se sirven en JSON. Las rutas de autenticación están bajo `/api/auth`; las rutas de gestión B2B protegidas están bajo `/api/b2b`; y las rutas de consulta pública están bajo `/api`.
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
@@ -75,6 +75,9 @@ Todas las respuestas se sirven en JSON. Las rutas de autenticación están bajo 
 | `POST` | `/api/auth/register/b2b` | Registro de un comercio. |
 | `POST` | `/api/auth/register/b2c` | Registro de un consumidor. |
 | `POST` | `/api/auth/login` | Inicio de sesión y emisión de JWT. |
+| `POST` | `/api/b2b/drivers/create` | Crea un repartidor asociado a la tienda autenticada. |
+| `GET` | `/api/b2b/drivers` | Lista los repartidores de la tienda autenticada. |
+| `PATCH` | `/api/b2b/drivers/:driverUserId/toggle` | Activa o desactiva un repartidor de la tienda autenticada. |
 | `GET` | `/api/stores` | Lista tiendas públicas; admite filtros. |
 | `GET` | `/api/stores/:id` | Obtiene una tienda por su ID de perfil. |
 | `GET` | `/api/departments` | Lista departamentos. |
@@ -164,6 +167,28 @@ Al autenticar las credenciales con Supabase, el servicio consulta el rol en `pro
 
 El JWT vence en 24 horas. Incluye los claims `sub`, `store_id`, `role`, `iss`, `iat` y `exp`; para usuarios B2B también incluye `business_model` cuando se encuentra la tienda. El emisor (`iss`) es `ms1-auth`.
 
+### Repartidores B2B
+
+Las rutas bajo `/api/b2b/drivers` requieren un JWT válido emitido para un usuario con `role: "B2B"` y se usan para gestionar los repartidores asociados a la tienda autenticada.
+
+- `POST /api/b2b/drivers/create` crea un usuario de tipo `DRIVER` en Supabase Auth y lo asocia a la tienda actual mediante la función RPC `register_driver_transaction`.
+- `GET /api/b2b/drivers` devuelve la lista de repartidores activos e inactivos de la tienda, con su `driver_user_id`, `full_name`, `phone`, `vehicle_type` y `is_active`.
+- `PATCH /api/b2b/drivers/:driverUserId/toggle` alterna el estado `is_active` del repartidor indicado para esa tienda.
+
+Ejemplo de creación:
+
+```json
+{
+  "email": "driver@example.com",
+  "password": "miPassword123",
+  "full_name": "Ana Gómez",
+  "phone": "3001234567",
+  "vehicle_type": "MOTORCYCLE"
+}
+```
+
+`vehicle_type` es opcional y acepta `MOTORCYCLE`, `BICYCLE` o `CAR`. Si se crea correctamente, la respuesta devuelve `201` con `driver_id`, `email`, `full_name`, `phone` y `vehicle_type` dentro de `data`.
+
 ### Tiendas públicas
 
 - `GET /api/stores` acepta los parámetros de consulta opcionales `niche` (filtra por `business_model`) y `city_id` (filtra por ciudad). Responde con `data` como una lista de tiendas; cada elemento incluye los datos de tienda y los nombres de ciudad y departamento.
@@ -204,6 +229,7 @@ livemarket-ms-auth/
 │   ├── index.ts              # Aplicación Hono, middlewares y rutas principales
 │   ├── routes/
 │   │   ├── auth.ts           # Registro B2B/B2C e inicio de sesión
+│   │   ├── drivers.ts        # Gestión de repartidores para comercios B2B
 │   │   └── public.ts         # Consultas públicas de tiendas y ubicaciones
 │   ├── types/
 │   │   └── index.ts          # Tipos de entorno, payloads y respuestas

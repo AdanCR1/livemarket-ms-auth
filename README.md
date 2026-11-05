@@ -240,3 +240,22 @@ livemarket-ms-auth/
 ├── package.json
 └── README.md
 ```
+## Identidad de la cuenta en MarketCloud
+
+`src/index.ts` registra `src/routes/account.ts`. Antes, `/api/account/me` devolvía 404. Ahora acepta GET sin cuerpo y PATCH con `{"full_name":"Nombre Apellido"}` (3–120 caracteres). Ambos devuelven `{"success":true,"data":{"id":"<UUID>","role":"B2C","email":"<EMAIL>","full_name":"Nombre Apellido"}}`.
+
+Se requiere Bearer JWT de MS1 con firma HS256, emisor `ms1-auth` y expiración vigente. Solo B2B y B2C pueden operar sobre el `sub` firmado. El correo viene de Supabase Auth. Para B2B se guarda el nombre en `user_metadata.full_name` y para B2C en `b2c_customers.display_name`. Los códigos son 400 para nombre inválido, 401 para sesión inválida, 403 para perfil no autorizado, 404 al editar sin fila B2C y 503 ante fallo del servicio de datos.
+
+Reutiliza `JWT_SECRET`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` desde `c.env` de Wrangler. DEV usa los bindings locales. El cambio no requiere SQL ni cron. Para revertir, retirar el montaje y el archivo de ruta. Login, registro y flota conservan sus contratos. Astro usa esta ruta para perfil y checkout.
+
+```sh
+pnpm dev --port 8787
+curl -i http://localhost:8787/api/account/me
+curl -i -H 'Authorization: Bearer <JWT>' http://localhost:8787/api/account/me
+curl -i -X PATCH -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"full_name":"Nombre Apellido"}' http://localhost:8787/api/account/me
+```
+
+Esperar 401 sin JWT y 200 en GET/PATCH con una cuenta DEV B2B o B2C. Repetir GET tras PATCH y verificar persistencia. Validar 400 con nombre corto y 403 con DRIVER. La verificación con Supabase DEV queda pendiente.
+## C1 · Validación de sesión para Astro
+
+`src/routes/auth.ts` añade GET `/api/auth/session`, sin cuerpo. Recibe Bearer de MS1, verifica HS256 con `JWT_SECRET` de Wrangler y comprueba emisor, expiración, identidad, rol y tienda para B2B. Devuelve `{"success":true}` o 401 con `success:false`, sin cachear ni devolver credenciales. Astro solo emite `mc_session` si esta verificación responde satisfactoriamente. El login sigue en POST `/api/auth/login`. No hay SQL ni jobs nuevos. Configurar `PUBLIC_MS1_URL` en Astro para apuntar al Worker actualizado en DEV. Probar `curl -i http://<MS1_DEV>/api/auth/session` (401) y repetir con Bearer DEV válido (200). Para revertir, coordinar el rollback de la ruta con Astro.

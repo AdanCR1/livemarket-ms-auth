@@ -1,9 +1,22 @@
 import { Hono } from 'hono';
-import { sign } from 'hono/jwt';
+import { sign, verify } from 'hono/jwt';
 import { createSupabaseClient, createSupabaseAdmin } from '../utils/supabase';
 import type { Env, RegisterB2BPayload, RegisterB2CPayload, LoginPayload } from '../types';
 
 const auth = new Hono<{ Bindings: Env }>();
+
+auth.get('/session', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
+  const claims = token ? await verify(token, c.env.JWT_SECRET, 'HS256').catch(() => null) : null;
+  if (!claims || claims.iss !== 'ms1-auth' || typeof claims.exp !== 'number' ||
+      claims.exp <= Date.now() / 1000 || typeof claims.sub !== 'string' || !claims.sub ||
+      !['B2B', 'B2C', 'DRIVER'].includes(String(claims.role)) ||
+      (claims.role === 'B2B' && (typeof claims.store_id !== 'string' || !claims.store_id))) {
+    return c.json({ success: false, error: 'Sesión inválida' }, 401);
+  }
+  return c.json({ success: true });
+});
 
 // ─── Validadores ─────────────────────────────────────────────────────────────
 
@@ -237,14 +250,21 @@ auth.post('/login', async (c) => {
 
   const { user } = authData;
 
-  // 2. Consultar el perfil base
-  const { data: profile, error: profileError } = await supabase
+  // Tras autenticar la contraseña, consultar los datos internos con service_role.
+  // El cliente anon puede no tener permiso RLS para leer profiles.
+  const supabaseAdmin = createSupabaseAdmin(c.env);
+  const { data: profile, error: profileError } = await supabaseAdmin
     .from('profiles')
     .select('*')
     .eq('id', user.id)
-    .single();
+    .maybeSingle();
 
   if (profileError || !profile) {
+    console.error('MS1 login profile lookup failed', {
+      code: profileError?.code,
+      message: profileError?.message,
+      profileFound: Boolean(profile),
+    });
     return c.json({ success: false, error: 'No se pudo obtener el perfil del usuario.' }, 500);
   }
 
@@ -259,7 +279,7 @@ auth.post('/login', async (c) => {
     // Para B2B el store_id es su propio profile_id
     storeId = user.id;
 
-    const { data: storeData } = await supabase
+    const { data: storeData } = await supabaseAdmin
       .from('b2b_stores')
       .select('business_model')
       .eq('profile_id', user.id)
@@ -270,7 +290,6 @@ auth.post('/login', async (c) => {
     }
   } else if (profile.role === 'DRIVER') {
     // Para DRIVER se obtiene la tienda a la que pertenece vía store_drivers
-    const supabaseAdmin = createSupabaseAdmin(c.env);
     const { data: driverRelation } = await supabaseAdmin
       .from('store_drivers')
       .select('store_id')

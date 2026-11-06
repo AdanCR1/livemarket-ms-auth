@@ -1,7 +1,22 @@
 import { Hono } from 'hono';
-import { createSupabaseClient } from '../utils/supabase';
+import type { Env } from '../types';
+import { createSupabaseClient, createSupabaseAdmin } from '../utils/supabase';
 
-const publicRoutes = new Hono();
+const publicRoutes = new Hono<{Bindings:Env}>();
+
+// Public capability only; driver identities and contact details remain private.
+publicRoutes.get('/stores/:id/delivery', async c => {
+  const id=c.req.param('id');
+  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return c.json({success:false},400);
+  const db=createSupabaseAdmin(c.env);
+  const store=await db.from('b2b_stores').select('profile_id').eq('profile_id',id).maybeSingle();
+  if(store.error)return c.json({success:false},503);
+  if(!store.data)return c.json({success:false},404);
+  const drivers=await db.from('store_drivers').select('id',{count:'exact',head:true}).eq('store_id',id).eq('is_active',true);
+  if(drivers.error)return c.json({success:false},503);
+  c.header('Cache-Control','no-store');
+  return c.json({success:true,data:{store_id:id,delivery_available:(drivers.count??0)>0}});
+});
 
 // ─── GET /stores ─────────────────────────────────────────────────────────────
 // Lista pública de tiendas, filtrable por nicho y ciudad.

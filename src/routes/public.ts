@@ -23,6 +23,7 @@ publicRoutes.get('/stores/:id/delivery', async c => {
 // Devuelve datos enriquecidos con ciudad y departamento (para filtros del front).
 
 publicRoutes.get('/stores', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const supabase = createSupabaseClient(c.env);
   const niche = c.req.query('niche');
   const cityId = c.req.query('city_id');
@@ -71,6 +72,7 @@ publicRoutes.get('/stores', async (c) => {
 // Metadatos de una tienda específica (para detalle público).
 
 publicRoutes.get('/stores/:id', async (c) => {
+  c.header('Cache-Control', 'no-store');
   const storeId = c.req.param('id');
   const supabase = createSupabaseClient(c.env);
 

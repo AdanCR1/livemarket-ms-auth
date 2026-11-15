@@ -51,4 +51,27 @@ account.on(['GET', 'PATCH'], '/me', async (c) => {
   return c.json({ success: true, data: { id, role: profile.role, email: user.email ?? null, full_name: fullName } });
 });
 
+account.patch('/live', async c => {
+  c.header('Cache-Control', 'no-store');
+  const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
+  const claims = token && await verify(token, c.env.JWT_SECRET, 'HS256').catch(() => null);
+  if (!claims || claims.iss !== 'ms1-auth' || typeof claims.exp !== 'number' ||
+      claims.exp <= Date.now() / 1000 || typeof claims.sub !== 'string')
+    return c.json({ success: false, error: 'Sesión inválida' }, 401);
+  if (claims.role !== 'B2B' || claims.store_id !== claims.sub)
+    return c.json({ success: false, error: 'Tienda no autorizada' }, 403);
+  const body = await c.req.json().catch(() => null);
+  if (typeof body?.is_live !== 'boolean' || Object.keys(body).length !== 1)
+    return c.json({ success: false, error: 'Estado Live inválido' }, 400);
+  const db = createSupabaseAdmin(c.env);
+  const profile = await db.from('profiles').select('role').eq('id', claims.sub).maybeSingle();
+  if (profile.error) return c.json({ success: false, error: 'Perfil no disponible' }, 503);
+  if (profile.data?.role !== 'B2B') return c.json({ success: false, error: 'Cuenta no autorizada' }, 403);
+  const { data, error } = await db.from('b2b_stores').update({ is_live: body.is_live })
+    .eq('profile_id', claims.sub).select('profile_id,is_live').maybeSingle();
+  if (error) return c.json({ success: false, error: 'No se pudo guardar el estado Live' }, 503);
+  if (!data) return c.json({ success: false, error: 'Tienda no encontrada' }, 404);
+  return c.json({ success: true, data });
+});
+
 export default account;

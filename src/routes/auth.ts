@@ -11,7 +11,7 @@ auth.get('/session', async (c) => {
   const claims = token ? await verify(token, c.env.JWT_SECRET, 'HS256').catch(() => null) : null;
   if (!claims || claims.iss !== 'ms1-auth' || typeof claims.exp !== 'number' ||
       claims.exp <= Date.now() / 1000 || typeof claims.sub !== 'string' || !claims.sub ||
-      !['B2B', 'B2C', 'DRIVER'].includes(String(claims.role)) ||
+      !['B2B', 'B2C', 'DRIVER', 'ADMIN'].includes(String(claims.role)) ||
       (claims.role === 'B2B' && (typeof claims.store_id !== 'string' || !claims.store_id))) {
     return c.json({ success: false, error: 'Sesión inválida' }, 401);
   }
@@ -115,7 +115,6 @@ auth.post('/register/b2b', async (c) => {
   const { email, password, store_name, business_model, city_id, local_address, logo_url } = validation.data;
   const supabase = createSupabaseAdmin(c.env);
 
-  // 1. Crear usuario en Supabase Auth
   const { data: userData, error: createError } = await supabase.auth.admin.createUser({
     email,
     password,
@@ -132,14 +131,13 @@ auth.post('/register/b2b', async (c) => {
 
   const userId = userData.user.id;
 
-  // 2. Ejecutar la transacción de negocio vía RPC
   const { error: rpcError } = await supabase.rpc('register_b2b_transaction', {
     user_id: userId,
     s_name: store_name,
     b_model: business_model,
     cty_id: city_id,
     l_address: local_address ?? null,
-    l_url: logo_url ?? null, // <- Pasar el valor validado
+    l_url: logo_url ?? null,
   });
 
   if (rpcError) {
@@ -176,7 +174,6 @@ auth.post('/register/b2c', async (c) => {
   const { email, password, display_name } = validation.data;
   const supabase = createSupabaseAdmin(c.env);
 
-  // 1. Crear usuario en Supabase Auth
   const { data: userData, error: createError } = await supabase.auth.admin.createUser({
     email,
     password,
@@ -193,16 +190,13 @@ auth.post('/register/b2c', async (c) => {
 
   const userId = userData.user.id;
 
-  // 2. Ejecutar la transacción de negocio vía RPC
   const { error: rpcError } = await supabase.rpc('register_b2c_transaction', {
     user_id: userId,
     d_name: display_name ?? null,
   });
 
   if (rpcError) {
-    // Rollback: eliminar el usuario creado para evitar datos huérfanos
     await supabase.auth.admin.deleteUser(userId);
-
     return c.json(
       { success: false, error: `Error en el registro B2C: ${rpcError.message}` },
       500,
@@ -235,7 +229,6 @@ auth.post('/login', async (c) => {
   const { email, password } = validation.data;
   const supabase = createSupabaseClient(c.env);
 
-  // 1. Autenticar usuario con Supabase Auth
   const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email,
     password,
@@ -249,9 +242,6 @@ auth.post('/login', async (c) => {
   }
 
   const { user } = authData;
-
-  // Tras autenticar la contraseña, consultar los datos internos con service_role.
-  // El cliente anon puede no tener permiso RLS para leer profiles.
   const supabaseAdmin = createSupabaseAdmin(c.env);
   const { data: profile, error: profileError } = await supabaseAdmin
     .from('profiles')
@@ -268,15 +258,12 @@ auth.post('/login', async (c) => {
     return c.json({ success: false, error: 'No se pudo obtener el perfil del usuario.' }, 500);
   }
 
-  // Extraer nombre con fallback a metadata de auth o email
   const displayName = profile.display_name || profile.full_name || user.user_metadata?.full_name || user.email;
 
-  // 3. Resolver metadatos según el rol
   let businessModel: string | undefined = undefined;
   let storeId: string | undefined = undefined;
 
   if (profile.role === 'B2B') {
-    // Para B2B el store_id es su propio profile_id
     storeId = user.id;
 
     const { data: storeData } = await supabaseAdmin
@@ -289,7 +276,6 @@ auth.post('/login', async (c) => {
       businessModel = storeData.business_model;
     }
   } else if (profile.role === 'DRIVER') {
-    // Para DRIVER se obtiene la tienda a la que pertenece vía store_drivers
     const { data: driverRelation } = await supabaseAdmin
       .from('store_drivers')
       .select('store_id')
@@ -302,7 +288,6 @@ auth.post('/login', async (c) => {
     }
   }
 
-  // 4. Fabricar y firmar el JWT personalizado (Stateless Auth)
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     sub: user.id,
@@ -312,12 +297,11 @@ auth.post('/login', async (c) => {
     business_model: businessModel,
     iss: 'ms1-auth',
     iat: now,
-    exp: now + (60 * 60 * 24), // Expira en 24 horas[cite: 7]
+    exp: now + (60 * 60 * 24),
   };
 
   const customToken = await sign(payload, c.env.JWT_SECRET);
 
-  // 5. Retornar el token propio y los datos del usuario
   return c.json({
     success: true,
     data: {

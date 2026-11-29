@@ -8,7 +8,11 @@ Microservicio de autenticación y datos públicos de LiveMarket, una plataforma 
 - Creación de usuarios en Supabase Auth y ejecución de transacciones de registro mediante funciones RPC.
 - Eliminación del usuario de Auth si falla la función RPC de registro.
 - Inicio de sesión con email y contraseña y emisión de un JWT propio con vigencia de 24 horas.
+- Validación sin estado de sesiones propias emitidas por el microservicio.
+- Consulta y actualización de la identidad del usuario para cuentas B2B y B2C.
+- Actualización del estado público Live de una tienda B2B.
 - Consulta pública de tiendas, departamentos y ciudades.
+- Consulta pública de disponibilidad de entregas sin exponer datos personales de repartidores.
 - Middleware global de CORS y registro de solicitudes.
 - Respuestas JSON con formato común de éxito (`success: true`) o error (`success: false`).
 
@@ -58,10 +62,11 @@ La clave `SUPABASE_SERVICE_ROLE_KEY` tiene privilegios elevados y debe manteners
 
 Además de Supabase Auth, el código utiliza:
 
-- Las tablas `profiles` (incluida la columna `role`) y `b2b_stores`.
+- Las tablas `profiles` (incluidas las columnas `role` y `full_name`), `b2b_stores`, `b2c_customers` y `store_drivers`.
 - Las tablas `cities` y `departments`, relacionadas para obtener ciudad y departamento de cada tienda.
 - La función RPC `register_b2b_transaction`, invocada con `user_id`, `s_name`, `b_model`, `cty_id`, `l_address` y `l_url`.
 - La función RPC `register_b2c_transaction`, invocada con `user_id` y `d_name`.
+- La función RPC `register_driver_transaction`, invocada con `p_user_id`, `p_store_id`, `p_full_name`, `p_phone` y `p_vehicle_type`.
 
 Las funciones RPC deben crear los perfiles y datos de negocio correspondientes. Este servicio no incluye migraciones ni la definición SQL de esas tablas o funciones.
 
@@ -75,11 +80,16 @@ Todas las respuestas se sirven en JSON. Las rutas de autenticación están bajo 
 | `POST` | `/api/auth/register/b2b` | Registro de un comercio. |
 | `POST` | `/api/auth/register/b2c` | Registro de un consumidor. |
 | `POST` | `/api/auth/login` | Inicio de sesión y emisión de JWT. |
+| `GET` | `/api/auth/session` | Valida una sesión JWT emitida por MS1. |
 | `POST` | `/api/b2b/drivers/create` | Crea un repartidor asociado a la tienda autenticada. |
 | `GET` | `/api/b2b/drivers` | Lista los repartidores de la tienda autenticada. |
 | `PATCH` | `/api/b2b/drivers/:driverUserId/toggle` | Activa o desactiva un repartidor de la tienda autenticada. |
+| `GET` | `/api/account/me` | Obtiene la identidad de la cuenta autenticada B2B o B2C. |
+| `PATCH` | `/api/account/me` | Actualiza el nombre completo de la cuenta autenticada B2B o B2C. |
+| `PATCH` | `/api/account/live` | Actualiza el estado público Live de una tienda B2B. |
 | `GET` | `/api/stores` | Lista tiendas públicas; admite filtros. |
 | `GET` | `/api/stores/:id` | Obtiene una tienda por su ID de perfil. |
+| `GET` | `/api/stores/:id/delivery` | Indica si una tienda tiene repartidores activos. |
 | `GET` | `/api/departments` | Lista departamentos. |
 | `GET` | `/api/departments/:deptId/cities` | Lista las ciudades de un departamento. |
 
@@ -160,12 +170,27 @@ Al autenticar las credenciales con Supabase, el servicio consulta el rol en `pro
     "access_token": "jwt-personalizado",
     "user_id": "uuid-del-usuario",
     "email": "usuario@example.com",
-    "role": "B2B"
+    "role": "B2B",
+    "full_name": "Nombre mostrado"
   }
 }
 ```
 
 El JWT vence en 24 horas. Incluye los claims `sub`, `store_id`, `role`, `iss`, `iat` y `exp`; para usuarios B2B también incluye `business_model` cuando se encuentra la tienda. El emisor (`iss`) es `ms1-auth`.
+
+### Validación de sesión
+
+`GET /api/auth/session` requiere `Authorization: Bearer <JWT>` y no acepta cuerpo. El servicio valida la firma HS256, el emisor `ms1-auth`, la expiración y la estructura de los claims. Los roles admitidos son `B2B`, `B2C`, `DRIVER` y `ADMIN`; para cuentas B2B exige además `store_id`.
+
+Una sesión válida responde `200`:
+
+```json
+{
+  "success": true
+}
+```
+
+Una sesión ausente, inválida o expirada responde `401` con `{"success": false, "error": "Sesión inválida"}` y la cabecera `Cache-Control: no-store`.
 
 ### Repartidores B2B
 
@@ -189,12 +214,57 @@ Ejemplo de creación:
 
 `vehicle_type` es opcional y acepta `MOTORCYCLE`, `BICYCLE` o `CAR`. Si se crea correctamente, la respuesta devuelve `201` con `driver_id`, `email`, `full_name`, `phone` y `vehicle_type` dentro de `data`.
 
+### Identidad de la cuenta
+
+Las rutas bajo `/api/account/me` requieren un JWT válido emitido por MS1 para una cuenta B2B o B2C.
+
+- `GET /api/account/me` devuelve `id`, `role`, `email` y `full_name`.
+- `PATCH /api/account/me` acepta el campo `full_name` y exige entre 3 y 120 caracteres.
+
+Para cuentas B2B el nombre se guarda en `user_metadata.full_name` de Supabase Auth. Para cuentas B2C se guarda en `b2c_customers.display_name`. Ambas rutas responden con `Cache-Control: no-store`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "uuid-del-usuario",
+    "role": "B2C",
+    "email": "cliente@example.com",
+    "full_name": "Nombre Apellido"
+  }
+}
+```
+
+### Estado público Live
+
+`PATCH /api/account/live` requiere un JWT B2B vigente cuyo `sub` y `store_id` identifiquen la misma tienda. El cuerpo debe contener únicamente `is_live` como valor booleano.
+
+```json
+{
+  "is_live": true
+}
+```
+
+La respuesta incluye el perfil y el estado persistido:
+
+```json
+{
+  "success": true,
+  "data": {
+    "profile_id": "uuid-del-perfil",
+    "is_live": true
+  }
+}
+```
+
 ### Tiendas públicas
 
 - `GET /api/stores` acepta los parámetros de consulta opcionales `niche` (filtra por `business_model`) y `city_id` (filtra por ciudad). Responde con `data` como una lista de tiendas; cada elemento incluye los datos de tienda y los nombres de ciudad y departamento.
 - `GET /api/stores/:id` busca una tienda por `profile_id`. Responde con `data` como un objeto de tienda con esos mismos campos enriquecidos.
+- `GET /api/stores/:id/delivery` consulta si existen repartidores activos asociados a la tienda. Responde con `store_id` y `delivery_available`; no expone identidades ni datos de contacto de repartidores.
 
 Los campos de tienda son `profile_id`, `store_name`, `business_model`, `city_id`, `local_address`, `logo_url`, `is_live`, `city_name`, `department_id` y `department_name`. Los datos de ciudad o departamento pueden ser `null`.
+Las respuestas de `/api/stores` y `/api/stores/:id` incluyen `Cache-Control: no-store` para evitar datos de disponibilidad y estado Live obsoletos.
 
 Ejemplo de filtro:
 
@@ -229,6 +299,7 @@ livemarket-ms-auth/
 │   ├── index.ts              # Aplicación Hono, middlewares y rutas principales
 │   ├── routes/
 │   │   ├── auth.ts           # Registro B2B/B2C e inicio de sesión
+│   │   ├── account.ts        # Identidad de cuenta y estado Live
 │   │   ├── drivers.ts        # Gestión de repartidores para comercios B2B
 │   │   └── public.ts         # Consultas públicas de tiendas y ubicaciones
 │   ├── types/
@@ -255,7 +326,4 @@ curl -i -H 'Authorization: Bearer <JWT>' http://localhost:8787/api/account/me
 curl -i -X PATCH -H 'Authorization: Bearer <JWT>' -H 'Content-Type: application/json' -d '{"full_name":"Nombre Apellido"}' http://localhost:8787/api/account/me
 ```
 
-Esperar 401 sin JWT y 200 en GET/PATCH con una cuenta DEV B2B o B2C. Repetir GET tras PATCH y verificar persistencia. Validar 400 con nombre corto y 403 con DRIVER. La verificación con Supabase DEV queda pendiente.
-## C1 · Validación de sesión para Astro
-
-`src/routes/auth.ts` añade GET `/api/auth/session`, sin cuerpo. Recibe Bearer de MS1, verifica HS256 con `JWT_SECRET` de Wrangler y comprueba emisor, expiración, identidad, rol y tienda para B2B. Devuelve `{"success":true}` o 401 con `success:false`, sin cachear ni devolver credenciales. Astro solo emite `mc_session` si esta verificación responde satisfactoriamente. El login sigue en POST `/api/auth/login`. No hay SQL ni jobs nuevos. Configurar `PUBLIC_MS1_URL` en Astro para apuntar al Worker actualizado en DEV. Probar `curl -i http://<MS1_DEV>/api/auth/session` (401) y repetir con Bearer DEV válido (200). Para revertir, coordinar el rollback de la ruta con Astro.
+Esperar 401 sin JWT y 200 en GET/PATCH con una cuenta DEV B2B o B2C. Repetir GET tras PATCH y verificar persistencia. Validar 400 con nombre corto y 403 con DRIVER.

@@ -113,12 +113,12 @@ auth.post('/register/b2b', async (c) => {
   }
 
   const { email, password, store_name, business_model, city_id, local_address, logo_url } = validation.data;
-  const supabase = createSupabaseAdmin(c.env);
+  const supabaseClient = createSupabaseClient(c.env);
+  const supabaseAdmin = createSupabaseAdmin(c.env);
 
-  const { data: userData, error: createError } = await supabase.auth.admin.createUser({
+  const { data: userData, error: createError } = await supabaseClient.auth.signUp({
     email,
     password,
-    email_confirm: true,
   });
 
   if (createError || !userData.user) {
@@ -129,9 +129,16 @@ auth.post('/register/b2b', async (c) => {
     );
   }
 
+  if (userData.user.identities && userData.user.identities.length === 0) {
+    return c.json(
+      { success: false, error: 'Este correo electrónico ya está registrado.' },
+      409,
+    );
+  }
+
   const userId = userData.user.id;
 
-  const { error: rpcError } = await supabase.rpc('register_b2b_transaction', {
+  const { error: rpcError } = await supabaseAdmin.rpc('register_b2b_transaction', {
     user_id: userId,
     s_name: store_name,
     b_model: business_model,
@@ -141,7 +148,7 @@ auth.post('/register/b2b', async (c) => {
   });
 
   if (rpcError) {
-    await supabase.auth.admin.deleteUser(userId);
+    await supabaseAdmin.auth.admin.deleteUser(userId);
     return c.json(
       { success: false, error: `Error en el registro B2B: ${rpcError.message}` },
       500,
@@ -154,7 +161,7 @@ auth.post('/register/b2b', async (c) => {
       data: {
         user_id: userId,
         email,
-        message: 'Registro B2B completado exitosamente.',
+        message: 'Registro B2B completado. Revisa tu correo para confirmar tu cuenta.',
       },
     },
     201,
@@ -172,12 +179,12 @@ auth.post('/register/b2c', async (c) => {
   }
 
   const { email, password, display_name } = validation.data;
-  const supabase = createSupabaseAdmin(c.env);
+  const supabaseClient = createSupabaseClient(c.env);
+  const supabaseAdmin = createSupabaseAdmin(c.env);
 
-  const { data: userData, error: createError } = await supabase.auth.admin.createUser({
+  const { data: userData, error: createError } = await supabaseClient.auth.signUp({
     email,
     password,
-    email_confirm: true,
   });
 
   if (createError || !userData.user) {
@@ -188,15 +195,22 @@ auth.post('/register/b2c', async (c) => {
     );
   }
 
+  if (userData.user.identities && userData.user.identities.length === 0) {
+    return c.json(
+      { success: false, error: 'Este correo electrónico ya está registrado.' },
+      409,
+    );
+  }
+
   const userId = userData.user.id;
 
-  const { error: rpcError } = await supabase.rpc('register_b2c_transaction', {
+  const { error: rpcError } = await supabaseAdmin.rpc('register_b2c_transaction', {
     user_id: userId,
     d_name: display_name ?? null,
   });
 
   if (rpcError) {
-    await supabase.auth.admin.deleteUser(userId);
+    await supabaseAdmin.auth.admin.deleteUser(userId);
     return c.json(
       { success: false, error: `Error en el registro B2C: ${rpcError.message}` },
       500,
@@ -209,7 +223,7 @@ auth.post('/register/b2c', async (c) => {
       data: {
         user_id: userId,
         email,
-        message: 'Registro B2C completado exitosamente.',
+        message: 'Registro B2C completado. Revisa tu correo para confirmar tu cuenta.',
       },
     },
     201,
@@ -235,6 +249,12 @@ auth.post('/login', async (c) => {
   });
 
   if (authError || !authData.session) {
+    if (authError?.code === 'email_not_confirmed') {
+      return c.json(
+        { success: false, error: 'Debes confirmar tu correo electrónico antes de iniciar sesión.' },
+        403,
+      );
+    }
     return c.json(
       { success: false, error: authError?.message ?? 'Credenciales inválidas.' },
       401,

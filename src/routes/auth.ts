@@ -9,35 +9,39 @@ auth.get('/session', async (c) => {
   c.header('Cache-Control', 'no-store');
   const token = /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
   const claims = token ? await verify(token, c.env.JWT_SECRET, 'HS256').catch(() => null) : null;
-  if (!claims || claims.iss !== 'ms1-auth' || typeof claims.exp !== 'number' ||
-      claims.exp <= Date.now() / 1000 || typeof claims.sub !== 'string' || !claims.sub ||
-      !['B2B', 'B2C', 'DRIVER', 'ADMIN'].includes(String(claims.role)) ||
-      (claims.role === 'B2B' && (typeof claims.store_id !== 'string' || !claims.store_id))) {
+  if (
+    !claims ||
+    claims.iss !== 'ms1-auth' ||
+    typeof claims.exp !== 'number' ||
+    claims.exp <= Date.now() / 1000 ||
+    typeof claims.sub !== 'string' ||
+    !claims.sub ||
+    !['B2B', 'B2C', 'ADMIN'].includes(String(claims.role)) ||
+    (claims.role === 'B2B' && (typeof claims.store_id !== 'string' || !claims.store_id))
+  ) {
     return c.json({ success: false, error: 'Sesión inválida' }, 401);
   }
   return c.json({ success: true });
 });
 
-// ─── Validadores ─────────────────────────────────────────────────────────────
-
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-function validateB2BPayload(body: unknown): { valid: true; data: RegisterB2BPayload } | { valid: false; error: string } {
+function validateB2BPayload(
+  body: unknown
+): { valid: true; data: RegisterB2BPayload } | { valid: false; error: string } {
   const b = body as Record<string, unknown>;
-
   if (!b || typeof b !== 'object') return { valid: false, error: 'El cuerpo de la petición es inválido.' };
 
-  const { email, password, store_name, business_model, city_id, local_address, logo_url } = b;
+  const { email, password, store_name, local_address, logo_url } = b;
 
   if (typeof email !== 'string' || !isValidEmail(email)) return { valid: false, error: 'Email inválido.' };
-  if (typeof password !== 'string' || password.length < 6) return { valid: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
-  if (typeof store_name !== 'string' || store_name.trim().length === 0) return { valid: false, error: 'El nombre de la tienda es requerido.' };
-  if (typeof business_model !== 'string' || business_model.trim().length === 0) return { valid: false, error: 'El modelo de negocio es requerido.' };
-
-  if (typeof city_id !== 'number' || !Number.isInteger(city_id) || city_id < 1) {
-    return { valid: false, error: 'city_id debe ser un número entero positivo.' };
+  if (typeof password !== 'string' || password.length < 6) {
+    return { valid: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
+  }
+  if (typeof store_name !== 'string' || store_name.trim().length < 2 || store_name.trim().length > 100) {
+    return { valid: false, error: 'El nombre de la tienda debe tener entre 2 y 100 caracteres.' };
   }
 
   return {
@@ -46,20 +50,18 @@ function validateB2BPayload(body: unknown): { valid: true; data: RegisterB2BPayl
       email: email.trim().toLowerCase(),
       password,
       store_name: store_name.trim(),
-      business_model: business_model.trim(),
-      city_id,
-      local_address: typeof local_address === 'string' && local_address.trim().length > 0 ? local_address.trim() : undefined,
+      local_address:
+        typeof local_address === 'string' && local_address.trim().length > 0 ? local_address.trim() : undefined,
       logo_url: typeof logo_url === 'string' && logo_url.trim().length > 0 ? logo_url.trim() : undefined,
     },
   };
 }
 
-function validateB2CPayload(body: unknown): { valid: true; data: RegisterB2CPayload } | { valid: false; error: string } {
+function validateB2CPayload(
+  body: unknown
+): { valid: true; data: RegisterB2CPayload } | { valid: false; error: string } {
   const b = body as Record<string, unknown>;
-
-  if (!b || typeof b !== 'object') {
-    return { valid: false, error: 'El cuerpo de la petición es inválido.' };
-  }
+  if (!b || typeof b !== 'object') return { valid: false, error: 'El cuerpo de la petición es inválido.' };
 
   const { email, password, display_name } = b;
 
@@ -75,20 +77,18 @@ function validateB2CPayload(body: unknown): { valid: true; data: RegisterB2CPayl
     data: {
       email: email.trim().toLowerCase(),
       password,
-      display_name: typeof display_name === 'string' ? display_name.trim() : undefined,
+      display_name: typeof display_name === 'string' && display_name.trim().length > 0 ? display_name.trim() : undefined,
     },
   };
 }
 
-function validateLoginPayload(body: unknown): { valid: true; data: LoginPayload } | { valid: false; error: string } {
+function validateLoginPayload(
+  body: unknown
+): { valid: true; data: LoginPayload } | { valid: false; error: string } {
   const b = body as Record<string, unknown>;
-
-  if (!b || typeof b !== 'object') {
-    return { valid: false, error: 'El cuerpo de la petición es inválido.' };
-  }
+  if (!b || typeof b !== 'object') return { valid: false, error: 'El cuerpo de la petición es inválido.' };
 
   const { email, password } = b;
-
   if (typeof email !== 'string' || !isValidEmail(email)) {
     return { valid: false, error: 'El campo "email" es obligatorio y debe ser un email válido.' };
   }
@@ -96,63 +96,42 @@ function validateLoginPayload(body: unknown): { valid: true; data: LoginPayload 
     return { valid: false, error: 'El campo "password" es obligatorio.' };
   }
 
-  return {
-    valid: true,
-    data: { email: email.trim().toLowerCase(), password },
-  };
+  return { valid: true, data: { email: email.trim().toLowerCase(), password } };
 }
 
 // ─── POST /register/b2b ─────────────────────────────────────────────────────
-
 auth.post('/register/b2b', async (c) => {
   const body = await c.req.json().catch(() => null);
   const validation = validateB2BPayload(body);
+  if (!validation.valid) return c.json({ success: false, error: validation.error }, 400);
 
-  if (!validation.valid) {
-    return c.json({ success: false, error: validation.error }, 400);
-  }
-
-  const { email, password, store_name, business_model, city_id, local_address, logo_url } = validation.data;
+  const { email, password, store_name, local_address, logo_url } = validation.data;
   const supabaseClient = createSupabaseClient(c.env);
   const supabaseAdmin = createSupabaseAdmin(c.env);
 
-  const { data: userData, error: createError } = await supabaseClient.auth.signUp({
-    email,
-    password,
-  });
+  const { data: userData, error: createError } = await supabaseClient.auth.signUp({ email, password });
 
   if (createError || !userData.user) {
     const status = createError?.message?.includes('already') ? 409 : 500;
-    return c.json(
-      { success: false, error: createError?.message ?? 'Error al crear el usuario.' },
-      status,
-    );
+    return c.json({ success: false, error: createError?.message ?? 'Error al crear el usuario.' }, status);
   }
 
   if (userData.user.identities && userData.user.identities.length === 0) {
-    return c.json(
-      { success: false, error: 'Este correo electrónico ya está registrado.' },
-      409,
-    );
+    return c.json({ success: false, error: 'Este correo electrónico ya está registrado.' }, 409);
   }
 
   const userId = userData.user.id;
-
   const { error: rpcError } = await supabaseAdmin.rpc('register_b2b_transaction', {
-    user_id: userId,
-    s_name: store_name,
-    b_model: business_model,
-    cty_id: city_id,
-    l_address: local_address ?? null,
-    l_url: logo_url ?? null,
+    p_user_id: userId,
+    p_store_name: store_name,
+    p_local_address: local_address ?? null,
+    p_logo_url: logo_url ?? null,
   });
 
   if (rpcError) {
     await supabaseAdmin.auth.admin.deleteUser(userId);
-    return c.json(
-      { success: false, error: `Error en el registro B2B: ${rpcError.message}` },
-      500,
-    );
+    const status = rpcError.code === '23505' ? 409 : 500;
+    return c.json({ success: false, error: `Error en el registro B2B: ${rpcError.message}` }, status);
   }
 
   return c.json(
@@ -164,57 +143,40 @@ auth.post('/register/b2b', async (c) => {
         message: 'Registro B2B completado. Revisa tu correo para confirmar tu cuenta.',
       },
     },
-    201,
+    201
   );
 });
 
 // ─── POST /register/b2c ─────────────────────────────────────────────────────
-
 auth.post('/register/b2c', async (c) => {
   const body = await c.req.json().catch(() => null);
   const validation = validateB2CPayload(body);
-
-  if (!validation.valid) {
-    return c.json({ success: false, error: validation.error }, 400);
-  }
+  if (!validation.valid) return c.json({ success: false, error: validation.error }, 400);
 
   const { email, password, display_name } = validation.data;
   const supabaseClient = createSupabaseClient(c.env);
   const supabaseAdmin = createSupabaseAdmin(c.env);
 
-  const { data: userData, error: createError } = await supabaseClient.auth.signUp({
-    email,
-    password,
-  });
+  const { data: userData, error: createError } = await supabaseClient.auth.signUp({ email, password });
 
   if (createError || !userData.user) {
     const status = createError?.message?.includes('already') ? 409 : 500;
-    return c.json(
-      { success: false, error: createError?.message ?? 'Error al crear el usuario.' },
-      status,
-    );
+    return c.json({ success: false, error: createError?.message ?? 'Error al crear el usuario.' }, status);
   }
 
   if (userData.user.identities && userData.user.identities.length === 0) {
-    return c.json(
-      { success: false, error: 'Este correo electrónico ya está registrado.' },
-      409,
-    );
+    return c.json({ success: false, error: 'Este correo electrónico ya está registrado.' }, 409);
   }
 
   const userId = userData.user.id;
-
   const { error: rpcError } = await supabaseAdmin.rpc('register_b2c_transaction', {
-    user_id: userId,
-    d_name: display_name ?? null,
+    p_user_id: userId,
+    p_display_name: display_name ?? null,
   });
 
   if (rpcError) {
     await supabaseAdmin.auth.admin.deleteUser(userId);
-    return c.json(
-      { success: false, error: `Error en el registro B2C: ${rpcError.message}` },
-      500,
-    );
+    return c.json({ success: false, error: `Error en el registro B2C: ${rpcError.message}` }, 500);
   }
 
   return c.json(
@@ -226,86 +188,61 @@ auth.post('/register/b2c', async (c) => {
         message: 'Registro B2C completado. Revisa tu correo para confirmar tu cuenta.',
       },
     },
-    201,
+    201
   );
 });
 
-// ─── POST /login ─────────────────────────────────────────────────────────────
-
+// ─── POST /login ────────────────────────────────────────────────────────────
 auth.post('/login', async (c) => {
   const body = await c.req.json().catch(() => null);
   const validation = validateLoginPayload(body);
-
-  if (!validation.valid) {
-    return c.json({ success: false, error: validation.error }, 400);
-  }
+  if (!validation.valid) return c.json({ success: false, error: validation.error }, 400);
 
   const { email, password } = validation.data;
   const supabase = createSupabaseClient(c.env);
 
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password });
 
   if (authError || !authData.session) {
     if (authError?.code === 'email_not_confirmed') {
       return c.json(
         { success: false, error: 'Debes confirmar tu correo electrónico antes de iniciar sesión.' },
-        403,
+        403
       );
     }
-    return c.json(
-      { success: false, error: authError?.message ?? 'Credenciales inválidas.' },
-      401,
-    );
+    return c.json({ success: false, error: authError?.message ?? 'Credenciales inválidas.' }, 401);
   }
 
   const { user } = authData;
   const supabaseAdmin = createSupabaseAdmin(c.env);
   const { data: profile, error: profileError } = await supabaseAdmin
     .from('profiles')
-    .select('*')
+    .select('id, role')
     .eq('id', user.id)
     .maybeSingle();
 
   if (profileError || !profile) {
-    console.error('MS1 login profile lookup failed', {
-      code: profileError?.code,
-      message: profileError?.message,
-      profileFound: Boolean(profile),
-    });
     return c.json({ success: false, error: 'No se pudo obtener el perfil del usuario.' }, 500);
   }
 
-  const displayName = profile.display_name || profile.full_name || user.user_metadata?.full_name || user.email;
-
-  let businessModel: string | undefined = undefined;
-  let storeId: string | undefined = undefined;
+  let displayName: string = user.user_metadata?.full_name || user.email || '';
+  let storeId: string | undefined;
 
   if (profile.role === 'B2B') {
     storeId = user.id;
-
-    const { data: storeData } = await supabaseAdmin
+    const { data: store } = await supabaseAdmin
       .from('b2b_stores')
-      .select('business_model')
+      .select('store_name')
       .eq('profile_id', user.id)
-      .single();
-
-    if (storeData) {
-      businessModel = storeData.business_model;
-    }
-  } else if (profile.role === 'DRIVER') {
-    const { data: driverRelation } = await supabaseAdmin
-      .from('store_drivers')
-      .select('store_id')
-      .eq('driver_user_id', user.id)
-      .eq('is_active', true)
-      .single();
-
-    if (driverRelation) {
-      storeId = driverRelation.store_id;
-    }
+      .maybeSingle();
+    if (store?.store_name) displayName = store.store_name;
+  } else if (profile.role === 'B2C') {
+    const { data: customer } = await supabaseAdmin
+      .from('b2c_customers')
+      .select('display_name')
+      .eq('profile_id', user.id)
+      .maybeSingle();
+    if (customer?.display_name) displayName = customer.display_name;
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -314,10 +251,9 @@ auth.post('/login', async (c) => {
     name: displayName,
     store_id: storeId,
     role: profile.role,
-    business_model: businessModel,
     iss: 'ms1-auth',
     iat: now,
-    exp: now + (60 * 60 * 24),
+    exp: now + 60 * 60 * 24,
   };
 
   const customToken = await sign(payload, c.env.JWT_SECRET);
@@ -329,7 +265,7 @@ auth.post('/login', async (c) => {
       user_id: user.id,
       email: user.email,
       role: profile.role,
-      full_name: profile.display_name ?? user.email,
+      full_name: displayName,
     },
   });
 });

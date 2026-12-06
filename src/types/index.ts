@@ -1,21 +1,17 @@
-// ─── Bindings de Cloudflare Workers ──────────────────────────────────────────
 export interface Env {
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
   JWT_SECRET: string;
+  MS1_INTERNAL_KEY: string;
 }
-
-// ─── Payloads de Registro ────────────────────────────────────────────────────
 
 export interface RegisterB2BPayload {
   email: string;
   password: string;
   store_name: string;
-  business_model: string;
-  city_id: number;
   local_address?: string;
-  logo_url?: string; // <- Agregado
+  logo_url?: string;
 }
 
 export interface RegisterB2CPayload {
@@ -24,14 +20,19 @@ export interface RegisterB2CPayload {
   display_name?: string;
 }
 
-// ─── Payload de Login ────────────────────────────────────────────────────────
-
 export interface LoginPayload {
   email: string;
   password: string;
 }
 
-// ─── Respuestas de la API ────────────────────────────────────────────────────
+export interface BankPayoutPayload {
+  password: string;
+  bank_name: string;
+  account_number: string;
+  account_holder: string;
+  document_id: string;
+  account_type: 'AHORRO' | 'CORRIENTE';
+}
 
 export interface ApiSuccessResponse<T = unknown> {
   success: true;

@@ -4,13 +4,16 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --minify",
-    "cf-typegen": "wrangler types --env-interface CloudflareBindings"
+    "cf-typegen": "wrangler types --env-interface CloudflareBindings",
+    "test": "vitest run",
+    "test": "vitest run"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.111.0",
     "hono": "^4.12.33"
   },
   "devDependencies": {
+    "vitest": "^5.1.2",
     "wrangler": "^4.110.0"
   }
 }
